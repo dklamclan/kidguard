@@ -1,0 +1,19 @@
+# Gradle & Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/*.iml
+android/.idea/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Local secrets (optional if you keep Firebase config local)
+android/app/google-services.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/

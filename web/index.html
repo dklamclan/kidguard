@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KidGuard — Parent Control Dashboard</title>
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#0b1120" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+
+  <!-- 1. Firebase Config Screen -->
+  <div id="setupScreen" class="center-screen hidden">
+    <div class="card auth-card">
+      <div class="brand">
+        <div class="brand-icon">🛡️</div>
+        <span>KidGuard Setup</span>
+      </div>
+      <p class="subtitle">
+        Paste your Firebase Web App config from Firebase Console (Project Settings → Your Apps).
+        Saved locally in this browser.
+      </p>
+      <div id="setupError" class="error-msg hidden"></div>
+      <div class="field">
+        <label for="firebaseConfigInput">Firebase Config (JSON or JS snippet)</label>
+        <textarea id="firebaseConfigInput" placeholder='{
+  apiKey: "AIzaSy...",
+  authDomain: "your-project.firebaseapp.com",
+  databaseURL: "https://your-project-default-rtdb.firebaseio.com",
+  projectId: "your-project",
+  appId: "1:123456:web:abcdef"
+}'></textarea>
+      </div>
+      <button id="saveConfigBtn" class="btn btn-primary btn-full">Connect Firebase</button>
+    </div>
+  </div>
+
+  <!-- 2. Login / Register Screen -->
+  <div id="authScreen" class="center-screen hidden">
+    <div class="card auth-card">
+      <div class="brand">
+        <div class="brand-icon">🛡️</div>
+        <span>KidGuard Parent Login</span>
+      </div>
+      <p class="subtitle">Sign in with your parent Firebase account to manage devices.</p>
+      <div id="authError" class="error-msg hidden"></div>
+      <form id="authForm">
+        <div class="field">
+          <label for="emailInput">Parent Email</label>
+          <input id="emailInput" type="email" required placeholder="parent@example.com" autocomplete="email" />
+        </div>
+        <div class="field">
+          <label for="passwordInput">Password</label>
+          <input id="passwordInput" type="password" required minlength="6" placeholder="At least 6 characters" autocomplete="current-password" />
+        </div>
+        <div class="btn-row">
+          <button id="signInBtn" type="submit" class="btn btn-primary btn-full">Sign In</button>
+          <button id="signUpBtn" type="button" class="btn btn-full">Create New Parent Account</button>
+        </div>
+      </form>
+      <div class="divider"></div>
+      <button id="changeConfigFromAuthBtn" class="btn btn-sm btn-full">Change Firebase Config</button>
+    </div>
+  </div>
+
+  <!-- 3. Main Dashboard -->
+  <div id="dashboardScreen" class="hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-icon">🛡️</div>
+          <span>KidGuard</span>
+        </div>
+        <div class="topbar-actions">
+          <span id="userEmailPill" class="user-pill"></span>
+          <button id="openPairingBtn" class="btn btn-sm btn-primary">📱 Pair a Phone</button>
+          <button id="openPinBtn" class="btn btn-sm">🔑 Parent PIN</button>
+          <button id="signOutBtn" class="btn btn-sm">Sign Out</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <div class="layout">
+        <!-- Left Column: Devices -->
+        <aside>
+          <div class="section-title">Your Devices</div>
+          <div id="deviceList" class="device-list"></div>
+        </aside>
+
+        <!-- Right Column: Selected Device Control Panel -->
+        <section id="devicePanel" class="card">
+          <div id="noDeviceSelected" class="empty-state">
+            <h3>No phone connected yet</h3>
+            <p style="margin-top:8px;">
+              Install the <strong>KidGuard APK</strong> on your kid's phone (and your own phone),
+              click <strong>Pair a Phone</strong> above to copy your pairing code, and sign in on the phone.
+            </p>
+          </div>
+
+          <div id="deviceDetail" class="hidden">
+            <div class="device-header" style="flex-wrap:wrap;">
+              <div>
+                <div class="device-name" style="font-size:1.3rem;">
+                  <span id="detailOnlineDot" class="dot dot-offline"></span>
+                  <span id="detailName">Phone</span>
+                </div>
+                <div id="detailModel" class="app-sub" style="margin-top:2px;"></div>
+              </div>
+              <div class="btn-row">
+                <span id="detailModeBadge" class="badge badge-mode"></span>
+                <span id="detailLockBadge" class="badge badge-unlocked"></span>
+              </div>
+            </div>
+
+            <!-- Live Stats -->
+            <div class="status-grid">
+              <div class="stat-box">
+                <div class="stat-label">Current App</div>
+                <div id="statCurrentApp" class="stat-value">—</div>
+              </div>
+              <div class="stat-box">
+                <div class="stat-label">Today's Screen Time</div>
+                <div id="statScreenTime" class="stat-value">0 min</div>
+              </div>
+              <div class="stat-box">
+                <div class="stat-label">Battery</div>
+                <div id="statBattery" class="stat-value">—</div>
+              </div>
+              <div class="stat-box">
+                <div class="stat-label">Last Seen</div>
+                <div id="statLastSeen" class="stat-value">—</div>
+              </div>
+            </div>
+
+            <!-- Parent Phone Borrow / Kid Session Box -->
+            <div id="parentSessionBox" class="session-box hidden">
+              <h4>👶 My Phone — Borrow / Kid Session Mode</h4>
+              <p id="sessionStatusText">
+                Standby mode: rules are OFF while you use your phone. Start a Kid Session when handing it to your kid.
+              </p>
+              <div class="btn-row">
+                <button class="btn btn-sm btn-warning" data-session-min="15">Start 15 min</button>
+                <button class="btn btn-sm btn-warning" data-session-min="30">Start 30 min</button>
+                <button class="btn btn-sm btn-warning" data-session-min="60">Start 1 hour</button>
+                <button class="btn btn-sm btn-warning" data-session-min="0">Start Until Locked</button>
+                <button id="endSessionBtn" class="btn btn-sm btn-success hidden">End Kid Session (Return to Me)</button>
+              </div>
+            </div>
+
+            <!-- Quick On-Demand Actions -->
+            <div class="btn-row" style="margin-bottom:14px;">
+              <button id="lockNowBtn" class="btn btn-danger">🔒 Lock Now</button>
+              <button id="unlockNowBtn" class="btn btn-success">🔓 Unlock</button>
+              <button id="extend15Btn" class="btn">⏱ +15 min</button>
+            </div>
+
+            <!-- Send Pop-up Warning -->
+            <div class="inline-row">
+              <input id="alertMessageInput" type="text" placeholder="Send a pop-up message to phone (e.g., Dinner in 5 mins!)" />
+              <button id="sendAlertBtn" class="btn btn-primary">Send Message</button>
+            </div>
+
+            <!-- Tabs -->
+            <div class="tabs">
+              <button class="tab-btn active" data-tab="schedules">🕒 Schedules</button>
+              <button class="tab-btn" data-tab="apps">📱 Apps &amp; Limits</button>
+              <button class="tab-btn" data-tab="settings">⚙️ Device Settings</button>
+            </div>
+
+            <!-- Tab 1: Schedules -->
+            <div id="tab-schedules">
+              <div class="card" style="background:var(--bg); margin-bottom:14px; padding:16px;">
+                <div class="section-title">Add Lock Schedule</div>
+                <div class="inline-row" style="margin-bottom:10px;">
+                  <input id="schedName" type="text" placeholder="Name (e.g., Bedtime or Homework)" />
+                  <input id="schedStart" type="time" value="21:00" style="max-width:140px;" />
+                  <span style="color:var(--muted);">to</span>
+                  <input id="schedEnd" type="time" value="07:00" style="max-width:140px;" />
+                </div>
+                <div class="field">
+                  <label>Days of Week</label>
+                  <div id="schedDays" class="day-picker">
+                    <button type="button" class="day-chip selected" data-day="1">Mon</button>
+                    <button type="button" class="day-chip selected" data-day="2">Tue</button>
+                    <button type="button" class="day-chip selected" data-day="3">Wed</button>
+                    <button type="button" class="day-chip selected" data-day="4">Thu</button>
+                    <button type="button" class="day-chip selected" data-day="5">Fri</button>
+                    <button type="button" class="day-chip selected" data-day="6">Sat</button>
+                    <button type="button" class="day-chip selected" data-day="7">Sun</button>
+                  </div>
+                </div>
+                <button id="addScheduleBtn" class="btn btn-primary btn-sm">+ Add Schedule</button>
+              </div>
+              <div id="scheduleList"></div>
+            </div>
+
+            <!-- Tab 2: Apps & Limits -->
+            <div id="tab-apps" class="hidden">
+              <div class="list-item">
+                <div class="app-info">
+                  <div class="app-title">Total Daily Screen Time Limit</div>
+                  <div class="app-sub">Locks the whole phone when total daily usage hits this limit (0 = unlimited).</div>
+                </div>
+                <div class="app-controls">
+                  <input id="dailyTotalLimitInput" type="number" min="0" max="1440" class="limit-input" value="0" />
+                  <span class="app-sub">min/day</span>
+                  <button id="saveDailyTotalBtn" class="btn btn-sm btn-primary">Save</button>
+                </div>
+              </div>
+
+              <div class="list-item">
+                <div class="app-info">
+                  <div class="app-title">Protect Android Settings</div>
+                  <div class="app-sub">Blocks opening Android Settings without Parent PIN (recommended for Kid's phone).</div>
+                </div>
+                <label class="switch danger">
+                  <input id="protectSettingsToggle" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="inline-row" style="margin:14px 0;">
+                <input id="appSearchInput" type="text" placeholder="Search installed apps (e.g., YouTube, Roblox, TikTok)..." />
+                <select id="appFilterSelect" style="max-width:200px;">
+                  <option value="all">All Apps</option>
+                  <option value="restricted">Blocked / Limited Only</option>
+                  <option value="used">Used Today</option>
+                </select>
+              </div>
+              <div id="appsList"></div>
+            </div>
+
+            <!-- Tab 3: Device Settings -->
+            <div id="tab-settings" class="hidden">
+              <div class="field">
+                <label for="renameDeviceInput">Device Name</label>
+                <div class="inline-row">
+                  <input id="renameDeviceInput" type="text" />
+                  <button id="renameDeviceBtn" class="btn btn-primary">Save Name</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="deviceModeSelect">Device Mode</label>
+                <select id="deviceModeSelect">
+                  <option value="kid">Kid's Phone (Always Managed)</option>
+                  <option value="parent">My Phone (Borrow / Kid Session Mode)</option>
+                </select>
+              </div>
+              <div class="divider"></div>
+              <button id="removeDeviceBtn" class="btn btn-danger btn-sm">Remove Device from Dashboard</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Pairing Modal -->
+  <div id="pairingModal" class="modal-backdrop hidden">
+    <div class="card modal-card">
+      <div class="device-header">
+        <h3>📱 Pair an Android Phone</h3>
+        <button id="closePairingBtn" class="btn btn-sm">✕</button>
+      </div>
+      <p class="subtitle" style="margin-bottom:10px;">
+        1. Install <strong>kidguard-agent.apk</strong> on the phone.<br />
+        2. Copy this Pairing Code and paste it into the app's Setup screen.<br />
+        3. Sign in with the same Parent Email &amp; Password.
+      </p>
+      <div id="pairingCodeBox" class="code-box"></div>
+      <div class="btn-row">
+        <button id="copyPairingBtn" class="btn btn-primary">Copy Pairing Code</button>
+        <button id="resetFirebaseConfigBtn" class="btn btn-sm">Change Firebase Config</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Parent PIN Modal -->
+  <div id="pinModal" class="modal-backdrop hidden">
+    <div class="card modal-card">
+      <div class="device-header">
+        <h3>🔑 Parent Override PIN</h3>
+        <button id="closePinBtn" class="btn btn-sm">✕</button>
+      </div>
+      <p class="subtitle">
+        Use this PIN directly on any locked phone screen to unlock immediately (works even offline).
+      </p>
+      <div class="field">
+        <label for="parentPinInput">4–8 Digit PIN</label>
+        <input id="parentPinInput" type="text" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" placeholder="1234" />
+      </div>
+      <button id="savePinBtn" class="btn btn-primary btn-full">Save Parent PIN</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="./firebase-config.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

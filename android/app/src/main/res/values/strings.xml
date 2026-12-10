@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">KidGuard Agent</string>
+    <string name="accessibility_service_label">KidGuard App &amp; Screen Guard</string>
+    <string name="accessibility_service_description">Monitors active apps so KidGuard can enforce parent schedules, screen-time limits, and blocked apps.</string>
+    <string name="device_admin_label">KidGuard Device Lock</string>
+    <string name="device_admin_description">Allows parents to lock this screen remotely and prevents unauthorized removal.</string>
+</resources>
