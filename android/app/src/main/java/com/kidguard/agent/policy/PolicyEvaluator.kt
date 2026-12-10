@@ -19,6 +19,11 @@ data class AppBlockDecision(
 
 object PolicyEvaluator {
 
+    val WHATSAPP_PACKAGES = setOf(
+        "com.whatsapp",
+        "com.whatsapp.w4b"
+    )
+
     private val ALWAYS_ALLOWED_PACKAGES = setOf(
         "com.kidguard.agent",
         "com.android.systemui",
@@ -28,12 +33,30 @@ object PolicyEvaluator {
         "com.google.android.dialer",
         "com.samsung.android.dialer",
         "com.samsung.android.incallui",
+        "com.android.incallui",
+        "com.android.contacts",
         "com.android.emergency",
+        "com.google.android.apps.safetyhub",
         "com.google.android.permissioncontroller",
         "com.android.permissioncontroller",
         "com.android.packageinstaller",
         "com.google.android.packageinstaller"
     )
+
+    fun isAllowedWhileLocked(
+        policy: PolicySnapshot,
+        packageName: String,
+        dialerPackages: Set<String>
+    ): Boolean {
+        if (packageName.isBlank()) return false
+        if (policy.commands.allowCallsWhileLocked && packageName in dialerPackages) {
+            return true
+        }
+        if (policy.commands.allowWhatsAppWhileLocked && packageName in WHATSAPP_PACKAGES) {
+            return true
+        }
+        return false
+    }
 
     private val SETTINGS_PACKAGES = setOf(
         "com.android.settings",

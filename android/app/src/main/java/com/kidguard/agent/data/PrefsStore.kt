@@ -106,6 +106,8 @@ class PrefsStore(context: Context) {
                 put("alertAt", snapshot.commands.alertAt)
                 put("protectSettings", snapshot.commands.protectSettings)
                 put("dailyTotalLimitMinutes", snapshot.commands.dailyTotalLimitMinutes)
+                put("allowCallsWhileLocked", snapshot.commands.allowCallsWhileLocked)
+                put("allowWhatsAppWhileLocked", snapshot.commands.allowWhatsAppWhileLocked)
             })
             val schedArr = JSONArray()
             snapshot.schedules.forEach { s ->
@@ -151,7 +153,9 @@ class PrefsStore(context: Context) {
                 alertMessage = c.optString("alertMessage", ""),
                 alertAt = c.optLong("alertAt", 0L),
                 protectSettings = c.optBoolean("protectSettings", false),
-                dailyTotalLimitMinutes = c.optInt("dailyTotalLimitMinutes", 0)
+                dailyTotalLimitMinutes = c.optInt("dailyTotalLimitMinutes", 0),
+                allowCallsWhileLocked = c.optBoolean("allowCallsWhileLocked", true),
+                allowWhatsAppWhileLocked = c.optBoolean("allowWhatsAppWhileLocked", true)
             )
             val schedules = mutableListOf<LockSchedule>()
             val sArr = root.optJSONArray("schedules") ?: JSONArray()

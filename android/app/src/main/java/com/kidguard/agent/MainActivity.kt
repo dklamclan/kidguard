@@ -96,6 +96,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindPermissionButtons() {
+        findViewById<Button>(R.id.btnPermRestricted).setOnClickListener {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+        }
+
         btnPermNotif.setOnClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 ActivityCompat.requestPermissions(
@@ -115,16 +123,31 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnPermUsage.setOnClickListener {
-            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_USAGE_ACCESS_SETTINGS,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            }
         }
 
         btnPermAccessibility.setOnClickListener {
-            Toast.makeText(
-                this,
-                "Find 'KidGuard App & Screen Guard' and turn it ON",
-                Toast.LENGTH_LONG
-            ).show()
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            AlertDialog.Builder(this)
+                .setTitle("Enable Accessibility Service")
+                .setMessage(
+                    "1. If greyed out/denied, tap '0. Open App Info → Allow Restricted Settings' first.\n\n" +
+                        "2. On phones with General / Vision / Hearing / Physical tabs:\n" +
+                        "   Tap General → Downloaded apps (or Installed apps) → KidGuard App & Screen Guard → Turn ON."
+                )
+                .setPositiveButton("Open Accessibility") { _, _ ->
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
         }
 
         btnPermAdmin.setOnClickListener {

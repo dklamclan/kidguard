@@ -9,11 +9,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.telecom.TelecomManager
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.kidguard.agent.MainActivity
@@ -54,10 +57,16 @@ class GuardForegroundService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var homePackages: Set<String> = emptySet()
+    private var dialerPackages: Set<String> = emptySet()
+    private var imePackages: Set<String> = emptySet()
+    private var whatsAppPackage: String? = null
+
     private var cachedUsage: UsageSummary = UsageSummary(emptyMap(), 0)
     private var currentForegroundPkg: String = ""
     private var lastLockState: Boolean = false
     private var lastLockReason: String = ""
+    private var allowedAppGraceUntil: Long = 0L
+    private var inAllowedLockedApp: Boolean = false
     private var tickCount: Long = 0L
 
     @Volatile
@@ -69,7 +78,7 @@ class GuardForegroundService : Service() {
     private val tickerRunnable = object : Runnable {
         override fun run() {
             runTick()
-            handler.postDelayed(this, 3_000L)
+            handler.postDelayed(this, 2_500L)
         }
     }
 
@@ -78,16 +87,28 @@ class GuardForegroundService : Service() {
         instance = this
         store = PrefsStore(this)
         usageTracker = UsageTracker(this)
-        homePackages = usageTracker.getHomeLauncherPackages()
+        refreshSystemPackages()
 
         overlayManager = LockOverlayManager(
             context = this,
             getParentPin = { syncManager.currentPolicy.parentPin },
             onParentPinVerified = {
+                inAllowedLockedApp = false
+                allowedAppGraceUntil = 0L
                 syncManager.handleParentPinUnlock()
                 lastLockState = false
                 lastLockReason = ""
                 onStatusListener?.invoke()
+            },
+            onOpenPhoneDialer = { launchAllowedPhoneDialer() },
+            onOpenWhatsApp = { launchAllowedWhatsApp() },
+            onReturnToLock = {
+                inAllowedLockedApp = false
+                allowedAppGraceUntil = 0L
+                val policy = syncManager.currentPolicy
+                if (lastLockState) {
+                    showFullLockOverlay(policy, lastLockReason)
+                }
             }
         )
 
@@ -113,6 +134,13 @@ class GuardForegroundService : Service() {
         syncManager.start()
         refreshUsageAndApps(uploadApps = true)
         handler.post(tickerRunnable)
+    }
+
+    private fun refreshSystemPackages() {
+        homePackages = usageTracker.getHomeLauncherPackages()
+        dialerPackages = usageTracker.getDialerPackages()
+        imePackages = usageTracker.getInputMethodPackages()
+        whatsAppPackage = usageTracker.getInstalledWhatsAppPackage()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -143,6 +171,8 @@ class GuardForegroundService : Service() {
 
     fun endLocalKidSessionWithPin(pin: String): Boolean {
         if (pin == syncManager.currentPolicy.parentPin) {
+            inAllowedLockedApp = false
+            allowedAppGraceUntil = 0L
             syncManager.handleParentPinUnlock()
             overlayManager.dismissDeviceLock()
             lastLockState = false
@@ -163,17 +193,112 @@ class GuardForegroundService : Service() {
         }
     }
 
+    private fun launchAllowedPhoneDialer() {
+        val policy = syncManager.currentPolicy
+        if (!policy.commands.allowCallsWhileLocked) return
+
+        inAllowedLockedApp = true
+        allowedAppGraceUntil = System.currentTimeMillis() + 4_000L
+        overlayManager.showMiniLockedPill("Phone")
+
+        var launched = false
+        try {
+            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            startActivity(dialIntent)
+            launched = true
+        } catch (_: Exception) {}
+
+        if (!launched) {
+            try {
+                val tm = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+                val pkg = tm?.defaultDialerPackage
+                val launch = pkg?.let { packageManager.getLaunchIntentForPackage(it) }
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    startActivity(launch)
+                    launched = true
+                }
+            } catch (_: Exception) {}
+        }
+
+        if (!launched) {
+            inAllowedLockedApp = false
+            Toast.makeText(this, "Could not open Phone app", Toast.LENGTH_SHORT).show()
+            showFullLockOverlay(policy, lastLockReason)
+        }
+    }
+
+    private fun launchAllowedWhatsApp() {
+        val policy = syncManager.currentPolicy
+        if (!policy.commands.allowWhatsAppWhileLocked) return
+        val waPkg = whatsAppPackage ?: usageTracker.getInstalledWhatsAppPackage()
+        if (waPkg == null) {
+            Toast.makeText(this, "WhatsApp is not installed", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val launch = packageManager.getLaunchIntentForPackage(waPkg)
+        if (launch == null) {
+            Toast.makeText(this, "Could not launch WhatsApp", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        inAllowedLockedApp = true
+        allowedAppGraceUntil = System.currentTimeMillis() + 4_000L
+        overlayManager.showMiniLockedPill("WhatsApp")
+        try {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            startActivity(launch)
+        } catch (_: Exception) {
+            inAllowedLockedApp = false
+            showFullLockOverlay(policy, lastLockReason)
+        }
+    }
+
+    private fun showFullLockOverlay(policy: PolicySnapshot, reason: String) {
+        val allowWa = policy.commands.allowWhatsAppWhileLocked && (whatsAppPackage != null)
+        overlayManager.showDeviceLock(
+            reason = reason,
+            allowCalls = policy.commands.allowCallsWhileLocked,
+            allowWhatsApp = allowWa
+        )
+    }
+
     fun onForegroundAppChanged(pkg: String): Boolean {
+        // Ignore keyboards & SystemUI overlays so typing in WhatsApp or adjusting volume doesn't re-lock
+        if (pkg in imePackages || pkg == "com.android.systemui") {
+            return false
+        }
+
         currentForegroundPkg = pkg
         val policy = syncManager.currentPolicy
+        val now = System.currentTimeMillis()
 
         val lockDecision = PolicyEvaluator.evaluateDeviceLock(
             policy = policy,
             todayTotalMinutes = cachedUsage.totalMinutes,
-            localOverrideUntil = store.localOverrideUntil
+            localOverrideUntil = store.localOverrideUntil,
+            nowMillis = now
         )
         if (lockDecision.locked) {
-            overlayManager.showDeviceLock(lockDecision.reason)
+            // Allow Phone/Dialer (including incoming calls!) and WhatsApp while locked
+            if (PolicyEvaluator.isAllowedWhileLocked(policy, pkg, dialerPackages)) {
+                inAllowedLockedApp = true
+                val pillLabel = if (pkg in PolicyEvaluator.WHATSAPP_PACKAGES) "WhatsApp" else "Phone"
+                overlayManager.showMiniLockedPill(pillLabel)
+                return false
+            }
+
+            // Still inside brief launch grace window after tapping Phone/WhatsApp on the Lock Screen
+            if (inAllowedLockedApp && now < allowedAppGraceUntil) {
+                return false
+            }
+
+            // User left Phone/WhatsApp -> snap full Lock Shield right back on!
+            inAllowedLockedApp = false
+            showFullLockOverlay(policy, lockDecision.reason)
             return pkg != packageName && pkg !in homePackages
         }
 
@@ -183,7 +308,8 @@ class GuardForegroundService : Service() {
             packageName = pkg,
             appTodayMinutes = appMinutes,
             homePackages = homePackages,
-            localOverrideUntil = store.localOverrideUntil
+            localOverrideUntil = store.localOverrideUntil,
+            nowMillis = now
         )
         if (appDecision.blocked) {
             val label = usageTracker.getAppLabel(pkg)
@@ -196,7 +322,6 @@ class GuardForegroundService : Service() {
     private fun handlePolicyUpdate(policy: PolicySnapshot) {
         val cmd = policy.commands
 
-        // Show parent pop-up alert if new
         if (cmd.alertAt > store.lastHandledAlertAt && cmd.alertMessage.isNotBlank()) {
             store.lastHandledAlertAt = cmd.alertAt
             overlayManager.showParentMessage(cmd.alertMessage)
@@ -209,25 +334,26 @@ class GuardForegroundService : Service() {
         tickCount++
         val policy = syncManager.currentPolicy
 
-        // Every ~30 seconds refresh usage stats; every ~5 minutes re-upload full installed apps list
-        if (tickCount % 10L == 0L) {
-            val uploadApps = (tickCount % 100L == 0L)
+        if (tickCount % 12L == 0L) {
+            val uploadApps = (tickCount % 120L == 0L)
             refreshUsageAndApps(uploadApps = uploadApps)
+            if (uploadApps) refreshSystemPackages()
         }
 
         evaluateAndEnforce(policy)
 
-        // Heartbeat every ~30 seconds
-        if (tickCount % 10L == 1L) {
+        if (tickCount % 12L == 1L) {
             sendHeartbeat()
         }
     }
 
     private fun evaluateAndEnforce(policy: PolicySnapshot) {
+        val now = System.currentTimeMillis()
         val decision = PolicyEvaluator.evaluateDeviceLock(
             policy = policy,
             todayTotalMinutes = cachedUsage.totalMinutes,
-            localOverrideUntil = store.localOverrideUntil
+            localOverrideUntil = store.localOverrideUntil,
+            nowMillis = now
         )
 
         if (decision.sessionJustExpired) {
@@ -242,23 +368,35 @@ class GuardForegroundService : Service() {
             lastLockState = true
             lastLockReason = decision.reason
 
-            overlayManager.showDeviceLock(decision.reason)
+            val currentlyInAllowed = inAllowedLockedApp && (
+                now < allowedAppGraceUntil ||
+                    PolicyEvaluator.isAllowedWhileLocked(policy, currentForegroundPkg, dialerPackages) ||
+                    !AppBlockerAccessibilityService.isEnabled(this)
+                )
+
             if (becameLocked || newRemoteLockTrigger) {
+                inAllowedLockedApp = false
+                allowedAppGraceUntil = 0L
                 if (newRemoteLockTrigger) {
                     store.lastHandledLockTriggerAt = cmd.lockTriggerAt
                 }
+                showFullLockOverlay(policy, decision.reason)
                 AppBlockerAccessibilityService.instance?.goHome()
                 KidGuardDeviceAdminReceiver.lockScreenNow(this)
                 sendHeartbeat()
+            } else if (!currentlyInAllowed) {
+                inAllowedLockedApp = false
+                showFullLockOverlay(policy, decision.reason)
             }
         } else {
             if (lastLockState) {
                 lastLockState = false
                 lastLockReason = ""
+                inAllowedLockedApp = false
+                allowedAppGraceUntil = 0L
                 overlayManager.dismissDeviceLock()
                 sendHeartbeat()
             }
-            // Re-check currently foreground app in case a limit was just reached or rule toggled
             if (currentForegroundPkg.isNotBlank()) {
                 val appMins = cachedUsage.perAppMinutes[currentForegroundPkg] ?: 0
                 val appDecision = PolicyEvaluator.evaluateAppBlock(
@@ -266,7 +404,8 @@ class GuardForegroundService : Service() {
                     packageName = currentForegroundPkg,
                     appTodayMinutes = appMins,
                     homePackages = homePackages,
-                    localOverrideUntil = store.localOverrideUntil
+                    localOverrideUntil = store.localOverrideUntil,
+                    nowMillis = now
                 )
                 if (appDecision.blocked) {
                     AppBlockerAccessibilityService.instance?.goHome()

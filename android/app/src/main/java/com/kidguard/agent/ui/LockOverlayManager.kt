@@ -1,12 +1,10 @@
 package com.kidguard.agent.ui
 
 import android.content.Context
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -21,30 +19,45 @@ import android.widget.TextView
 class LockOverlayManager(
     private val context: Context,
     private val getParentPin: () -> String,
-    private val onParentPinVerified: () -> Unit
+    private val onParentPinVerified: () -> Unit,
+    private val onOpenPhoneDialer: () -> Unit,
+    private val onOpenWhatsApp: () -> Unit,
+    private val onReturnToLock: () -> Unit
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var lockView: View? = null
     private var lockReasonText: TextView? = null
+    private var phoneBtnRef: Button? = null
+    private var whatsAppBtnRef: Button? = null
     private var pinContainer: LinearLayout? = null
     private var pinDotsText: TextView? = null
     private var pinErrorText: TextView? = null
     private var enteredPin = StringBuilder()
 
+    private var miniLockPillView: View? = null
     private var appBlockView: View? = null
     private var alertView: View? = null
 
     fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(context)
 
-    fun showDeviceLock(reason: String) {
+    fun isLockOverlayVisible(): Boolean = lockView != null
+
+    fun showDeviceLock(
+        reason: String,
+        allowCalls: Boolean,
+        allowWhatsApp: Boolean
+    ) {
         mainHandler.post {
             if (!canDrawOverlays()) return@post
             dismissAppBlockedInternal()
+            dismissMiniPillInternal()
 
             if (lockView != null) {
                 lockReasonText?.text = reason
+                phoneBtnRef?.visibility = if (allowCalls) View.VISIBLE else View.GONE
+                whatsAppBtnRef?.visibility = if (allowWhatsApp) View.VISIBLE else View.GONE
                 return@post
             }
 
@@ -53,32 +66,30 @@ class LockOverlayManager(
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setBackgroundColor(Color.parseColor("#FA0B1120"))
-                setPadding(dp(28), dp(48), dp(28), dp(36))
+                setPadding(dp(24), dp(40), dp(24), dp(32))
             }
 
-            val icon = TextView(context).apply {
+            root.addView(TextView(context).apply {
                 text = "🔒"
-                textSize = 48f
+                textSize = 46f
                 gravity = Gravity.CENTER
-            }
-            root.addView(icon)
+            })
 
-            val title = TextView(context).apply {
+            root.addView(TextView(context).apply {
                 text = "Phone Locked"
                 setTextColor(Color.WHITE)
                 textSize = 26f
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
-                setPadding(0, dp(12), 0, dp(8))
-            }
-            root.addView(title)
+                setPadding(0, dp(10), 0, dp(6))
+            })
 
             val reasonTv = TextView(context).apply {
                 text = reason
                 setTextColor(Color.parseColor("#94A3B8"))
                 textSize = 16f
                 gravity = Gravity.CENTER
-                setPadding(0, 0, 0, dp(24))
+                setPadding(0, 0, 0, dp(20))
             }
             lockReasonText = reasonTv
             root.addView(reasonTv)
@@ -88,33 +99,65 @@ class LockOverlayManager(
             pinContainer = pinPanel
             root.addView(pinPanel)
 
-            val actionRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                setPadding(0, dp(16), 0, 0)
-            }
-
+            // Primary Parent Unlock button
             val unlockBtn = makeButton("🔑 Parent Unlock", "#3B82F6") {
                 enteredPin.clear()
                 updatePinDisplay()
                 pinErrorText?.text = ""
                 pinPanel.visibility = if (pinPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             }
-            actionRow.addView(unlockBtn, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { rightMargin = dp(12) })
+            root.addView(
+                unlockBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(16)
+                    leftMargin = dp(16)
+                    rightMargin = dp(16)
+                }
+            )
 
-            val emergencyBtn = makeButton("📞 Emergency", "#334155") {
-                try {
-                    val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(dialIntent)
-                } catch (_: Exception) {}
+            // Allowed While Locked row: Phone Call + WhatsApp
+            val allowedRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(12), dp(16), 0)
             }
-            actionRow.addView(emergencyBtn)
-            root.addView(actionRow)
+
+            val phoneBtn = makeButton("📞 Phone / Call", "#334155") {
+                onOpenPhoneDialer()
+            }.apply {
+                visibility = if (allowCalls) View.VISIBLE else View.GONE
+            }
+            phoneBtnRef = phoneBtn
+            allowedRow.addView(
+                phoneBtn,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    rightMargin = dp(6)
+                }
+            )
+
+            val waBtn = makeButton("💬 WhatsApp", "#15803D") {
+                onOpenWhatsApp()
+            }.apply {
+                visibility = if (allowWhatsApp) View.VISIBLE else View.GONE
+            }
+            whatsAppBtnRef = waBtn
+            allowedRow.addView(
+                waBtn,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    leftMargin = dp(6)
+                }
+            )
+
+            root.addView(
+                allowedRow,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
 
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -132,18 +175,66 @@ class LockOverlayManager(
         }
     }
 
+    fun showMiniLockedPill(appLabel: String) {
+        mainHandler.post {
+            if (!canDrawOverlays()) return@post
+            dismissLockViewOnlyInternal()
+            dismissMiniPillInternal()
+
+            val pill = makeButton("🔒 $appLabel • Lock Screen", "#DC2626") {
+                dismissMiniPillInternal()
+                onReturnToLock()
+            }.apply {
+                textSize = 12f
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+            }
+
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.END
+                x = dp(12)
+                y = dp(42)
+            }
+
+            try {
+                windowManager.addView(pill, params)
+                miniLockPillView = pill
+            } catch (_: Exception) {}
+        }
+    }
+
     fun dismissDeviceLock() {
         mainHandler.post {
-            lockView?.let {
-                try { windowManager.removeView(it) } catch (_: Exception) {}
-            }
-            lockView = null
-            lockReasonText = null
-            pinContainer = null
-            pinDotsText = null
-            pinErrorText = null
-            enteredPin.clear()
+            dismissLockViewOnlyInternal()
+            dismissMiniPillInternal()
         }
+    }
+
+    private fun dismissLockViewOnlyInternal() {
+        lockView?.let {
+            try { windowManager.removeView(it) } catch (_: Exception) {}
+        }
+        lockView = null
+        lockReasonText = null
+        phoneBtnRef = null
+        whatsAppBtnRef = null
+        pinContainer = null
+        pinDotsText = null
+        pinErrorText = null
+        enteredPin.clear()
+    }
+
+    private fun dismissMiniPillInternal() {
+        miniLockPillView?.let {
+            try { windowManager.removeView(it) } catch (_: Exception) {}
+        }
+        miniLockPillView = null
     }
 
     fun showAppBlocked(appLabel: String, reason: String) {
@@ -281,7 +372,7 @@ class LockOverlayManager(
         })
 
         val dots = TextView(context).apply {
-            text = "• • • •"
+            text = "—"
             setTextColor(Color.WHITE)
             textSize = 24f
             typeface = Typeface.DEFAULT_BOLD
@@ -381,7 +472,7 @@ class LockOverlayManager(
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
             background = roundedBg(bgHex, bgHex, 10)
-            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
             setOnClickListener { onClick() }
         }
     }

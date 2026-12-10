@@ -172,7 +172,9 @@ class FirebaseSyncManager(
                     alertMessage = cmdSnap.child("alertMessage").getValue(String::class.java) ?: "",
                     alertAt = cmdSnap.child("alertAt").getValue(Long::class.java) ?: 0L,
                     protectSettings = cmdSnap.child("protectSettings").getValue(Boolean::class.java) ?: false,
-                    dailyTotalLimitMinutes = (cmdSnap.child("dailyTotalLimitMinutes").getValue(Long::class.java) ?: 0L).toInt()
+                    dailyTotalLimitMinutes = (cmdSnap.child("dailyTotalLimitMinutes").getValue(Long::class.java) ?: 0L).toInt(),
+                    allowCallsWhileLocked = cmdSnap.child("allowCallsWhileLocked").getValue(Boolean::class.java) ?: true,
+                    allowWhatsAppWhileLocked = cmdSnap.child("allowWhatsAppWhileLocked").getValue(Boolean::class.java) ?: true
                 )
 
                 val schedules = mutableListOf<LockSchedule>()

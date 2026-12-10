@@ -270,6 +270,8 @@ function renderSelectedDevice() {
   $("deviceModeSelect").value = mode;
   $("dailyTotalLimitInput").value = Number(cmd.dailyTotalLimitMinutes || 0);
   $("protectSettingsToggle").checked = Boolean(cmd.protectSettings);
+  $("allowCallsToggle").checked = cmd.allowCallsWhileLocked !== false;
+  $("allowWhatsAppToggle").checked = cmd.allowWhatsAppWhileLocked !== false;
 
   renderSchedules(dev.schedules || {});
   renderApps(dev.installedApps || {}, dev.appRules || {});
@@ -652,6 +654,18 @@ function bindUIEvents() {
     if (!selectedDeviceId) return;
     await update(deviceCmdRef(), { protectSettings: $("protectSettingsToggle").checked });
     showToast($("protectSettingsToggle").checked ? "Android Settings protected" : "Android Settings protection off");
+  });
+
+  $("allowCallsToggle").addEventListener("change", async () => {
+    if (!selectedDeviceId) return;
+    await update(deviceCmdRef(), { allowCallsWhileLocked: $("allowCallsToggle").checked });
+    showToast($("allowCallsToggle").checked ? "Phone calls allowed while locked" : "Phone calls disabled while locked");
+  });
+
+  $("allowWhatsAppToggle").addEventListener("change", async () => {
+    if (!selectedDeviceId) return;
+    await update(deviceCmdRef(), { allowWhatsAppWhileLocked: $("allowWhatsAppToggle").checked });
+    showToast($("allowWhatsAppToggle").checked ? "WhatsApp allowed while locked" : "WhatsApp disabled while locked");
   });
 
   $("appSearchInput").addEventListener("input", () => {

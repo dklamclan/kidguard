@@ -6,8 +6,11 @@ import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Process
+import android.telecom.TelecomManager
+import android.view.inputmethod.InputMethodManager
 import com.kidguard.agent.model.InstalledAppInfo
 import java.time.LocalDate
 import java.time.ZoneId
@@ -42,6 +45,51 @@ class UsageTracker(private val context: Context) {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         val resolved = context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
         return resolved.mapNotNull { it.activityInfo?.packageName }.toSet()
+    }
+
+    fun getDialerPackages(): Set<String> {
+        val pkgs = mutableSetOf(
+            "com.android.phone",
+            "com.android.server.telecom",
+            "com.android.dialer",
+            "com.google.android.dialer",
+            "com.samsung.android.dialer",
+            "com.samsung.android.incallui",
+            "com.android.incallui",
+            "com.android.contacts",
+            "com.android.emergency",
+            "com.google.android.apps.safetyhub",
+            "com.miui.contacts"
+        )
+        try {
+            val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            tm?.defaultDialerPackage?.takeIf { it.isNotBlank() }?.let { pkgs.add(it) }
+        } catch (_: Exception) {}
+        try {
+            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:"))
+            val resolved = context.packageManager.queryIntentActivities(dialIntent, 0)
+            resolved.mapNotNull { it.activityInfo?.packageName }.forEach { pkgs.add(it) }
+        } catch (_: Exception) {}
+        return pkgs
+    }
+
+    fun getInputMethodPackages(): Set<String> {
+        return try {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.inputMethodList?.mapNotNull { it.packageName }?.toSet() ?: emptySet()
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
+    fun getInstalledWhatsAppPackage(): String? {
+        val candidates = listOf("com.whatsapp", "com.whatsapp.w4b")
+        for (pkg in candidates) {
+            if (context.packageManager.getLaunchIntentForPackage(pkg) != null) {
+                return pkg
+            }
+        }
+        return null
     }
 
     fun getAppLabel(packageName: String): String {

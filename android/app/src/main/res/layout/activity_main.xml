@@ -121,11 +121,30 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="10dp"
+                android:layout_marginBottom="6dp"
                 android:text="Step 1 — Required Android Permissions"
                 android:textColor="@color/text_primary"
                 android:textSize="16sp"
                 android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:text="Android 13+: Tap 'Allow Restricted Settings' first (scroll to bottom or tap ⋮ top-right in App Info) so Usage Access &amp; Accessibility aren't blocked."
+                android:textColor="@color/warning"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnPermRestricted"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:backgroundTint="#334155"
+                android:gravity="start|center_vertical"
+                android:text="🔓 0. Open App Info → Allow Restricted Settings"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary" />
 
             <Button
                 android:id="@+id/btnPermNotif"

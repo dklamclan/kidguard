@@ -17,7 +17,9 @@ data class DeviceCommands(
     val alertMessage: String = "",
     val alertAt: Long = 0L,
     val protectSettings: Boolean = false,
-    val dailyTotalLimitMinutes: Int = 0
+    val dailyTotalLimitMinutes: Int = 0,
+    val allowCallsWhileLocked: Boolean = true,
+    val allowWhatsAppWhileLocked: Boolean = true
 )
 
 data class LockSchedule(
