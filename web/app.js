@@ -59,18 +59,17 @@ function parseFirebaseConfig(raw) {
     return validateConfig(JSON.parse(trimmed));
   } catch (_) {}
 
-  // Extract object block if user pasted `const firebaseConfig = { ... };`
-  const match = trimmed.match(/\{[\s\S]*\}/);
-  if (!match) throw new Error("Could not find a Firebase config object { ... }.");
-
-  let body = match[0]
-    .replace(/\/\/.*$/gm, "")
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
-    .replace(/'/g, '"')
-    .replace(/,\s*}/g, "}");
-
-  return validateConfig(JSON.parse(body));
+  // Safely extract key/value pairs directly (avoids breaking on https:// inside URLs)
+  const extracted = {};
+  const re = /["']?(apiKey|authDomain|databaseURL|projectId|appId)["']?\s*:\s*["']([^"']+)["']/g;
+  let m;
+  while ((m = re.exec(trimmed)) !== null) {
+    extracted[m[1]] = m[2].trim();
+  }
+  if (!Object.keys(extracted).length) {
+    throw new Error("Could not find a Firebase config object { ... }.");
+  }
+  return validateConfig(extracted);
 }
 
 function validateConfig(cfg) {
