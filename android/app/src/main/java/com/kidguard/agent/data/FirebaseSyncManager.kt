@@ -111,12 +111,12 @@ class FirebaseSyncManager(
 
     private fun attachListeners() {
         detachListeners()
-        val userId = uid ?: return
+        if (uid == null) return
         val db = database ?: return
         val devId = store.deviceId
 
-        val dRef = db.getReference("users/$userId/devices/$devId")
-        val pRef = db.getReference("users/$userId/settings/parentPin")
+        val dRef = db.getReference("family/devices/$devId")
+        val pRef = db.getReference("family/settings/parentPin")
         val cRef = db.getReference(".info/connected")
         deviceRef = dRef
         pinRef = pRef

@@ -43,11 +43,15 @@
         <div class="brand-icon">🛡️</div>
         <span>KidGuard Parent Login</span>
       </div>
-      <p class="subtitle">Sign in with your parent Firebase account to manage devices.</p>
+      <p class="subtitle">Sign in with your approved family Google account (or agent email/password).</p>
       <div id="authError" class="error-msg hidden"></div>
+      <button id="googleSignInBtn" type="button" class="btn btn-primary btn-full" style="margin-bottom:14px;">
+        🔐 Sign in with Google
+      </button>
+      <div class="divider" style="margin:12px 0;"></div>
       <form id="authForm">
         <div class="field">
-          <label for="emailInput">Parent Email</label>
+          <label for="emailInput">Or Sign In with Email</label>
           <input id="emailInput" type="email" required placeholder="parent@example.com" autocomplete="email" />
         </div>
         <div class="field">
@@ -55,8 +59,8 @@
           <input id="passwordInput" type="password" required minlength="6" placeholder="At least 6 characters" autocomplete="current-password" />
         </div>
         <div class="btn-row">
-          <button id="signInBtn" type="submit" class="btn btn-primary btn-full">Sign In</button>
-          <button id="signUpBtn" type="button" class="btn btn-full">Create New Parent Account</button>
+          <button id="signInBtn" type="submit" class="btn btn-full">Sign In with Email</button>
+          <button id="signUpBtn" type="button" class="btn btn-sm btn-full">Create Agent Email Account</button>
         </div>
       </form>
       <div class="divider"></div>
@@ -71,7 +75,7 @@
         <div class="brand">
           <div class="brand-icon">🛡️</div>
           <span>KidGuard</span>
-          <span id="webVersionBadge" class="badge badge-mode" style="font-size:0.7rem;">Web v1.3.1</span>
+          <span id="webVersionBadge" class="badge badge-mode" style="font-size:0.7rem;">Web v1.4.0</span>
         </div>
         <div class="topbar-actions">
           <span id="userEmailPill" class="user-pill"></span>
@@ -288,13 +292,14 @@
         <button id="closePairingBtn" class="btn btn-sm">✕</button>
       </div>
       <p class="subtitle" style="margin-bottom:10px;">
+        <strong>For Android Phones (Kid's Phones &amp; Your Phone):</strong><br />
         1. Install <strong>kidguard-agent.apk</strong> on the phone.<br />
-        2. Copy this Pairing Code and paste it into the app's Setup screen.<br />
-        3. Sign in with the same Parent Email &amp; Password.
+        2. Paste this Pairing Code + sign in with your shared Agent Email (e.g., <code>dklamclan@gmail.com</code>) &amp; Password. Kids do not need their own email!
       </p>
       <div id="pairingCodeBox" class="code-box"></div>
       <div class="btn-row">
-        <button id="copyPairingBtn" class="btn btn-primary">Copy Pairing Code</button>
+        <button id="copyPairingBtn" class="btn btn-primary">Copy Phone Pairing Code</button>
+        <button id="copyFamilyLinkBtn" class="btn btn-success">🔗 Copy Spouse Web Link</button>
         <button id="resetFirebaseConfigBtn" class="btn btn-sm">Change Firebase Config</button>
       </div>
     </div>

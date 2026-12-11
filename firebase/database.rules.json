@@ -1,10 +1,8 @@
 {
   "rules": {
-    "users": {
-      "$uid": {
-        ".read": "auth != null && auth.uid == $uid",
-        ".write": "auth != null && auth.uid == $uid"
-      }
+    "family": {
+      ".read": "auth != null && (auth.token.email == 'dklamclan@gmail.com' || (auth.token.email == 'YOUR_PERSONAL_EMAIL@gmail.com' && auth.token.email_verified == true) || (auth.token.email == 'WIFE_EMAIL@gmail.com' && auth.token.email_verified == true))",
+      ".write": "auth != null && (auth.token.email == 'dklamclan@gmail.com' || (auth.token.email == 'YOUR_PERSONAL_EMAIL@gmail.com' && auth.token.email_verified == true) || (auth.token.email == 'WIFE_EMAIL@gmail.com' && auth.token.email_verified == true))"
     }
   }
 }

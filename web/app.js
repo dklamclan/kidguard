@@ -1,6 +1,9 @@
 import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {
   getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
@@ -90,6 +93,16 @@ function validateConfig(cfg) {
 }
 
 function loadSavedConfig() {
+  // Support 1-click Family Dashboard Invite Link (#cfg=<base64>)
+  if (window.location.hash && window.location.hash.startsWith("#cfg=")) {
+    try {
+      const encoded = window.location.hash.slice(5);
+      const parsed = validateConfig(JSON.parse(atob(encoded)));
+      localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(parsed));
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+      return parsed;
+    } catch (_) {}
+  }
   if (window.KIDGUARD_FIREBASE_CONFIG) {
     return validateConfig(window.KIDGUARD_FIREBASE_CONFIG);
   }
@@ -113,7 +126,7 @@ function initFirebase(cfg) {
     if (user) {
       $("userEmailPill").textContent = user.email || user.uid;
       showScreen("dashboard");
-      subscribeUserData(user.uid);
+      subscribeUserData();
     } else {
       cleanupListeners();
       showScreen("auth");
@@ -129,25 +142,50 @@ function cleanupListeners() {
   selectedDeviceId = null;
 }
 
-function subscribeUserData(uid) {
+function subscribeUserData() {
   cleanupListeners();
 
-  const pinRef = ref(db, `users/${uid}/settings/parentPin`);
-  unsubPin = onValue(pinRef, (snap) => {
-    currentPin = snap.val() || "1234";
-    $("parentPinInput").value = currentPin;
-  });
-
-  const devRef = ref(db, `users/${uid}/devices`);
-  unsubDevices = onValue(devRef, (snap) => {
-    devicesData = snap.val() || {};
-    const ids = Object.keys(devicesData);
-    if (!selectedDeviceId || !devicesData[selectedDeviceId]) {
-      selectedDeviceId = ids[0] || null;
+  const pinRef = ref(db, "family/settings/parentPin");
+  unsubPin = onValue(
+    pinRef,
+    (snap) => {
+      currentPin = snap.val() || "1234";
+      $("parentPinInput").value = currentPin;
+    },
+    (err) => {
+      if (err && String(err.message || "").toLowerCase().includes("permission")) {
+        showToast("Access denied: add this email to Firebase Realtime Database Rules.");
+      }
     }
-    renderDeviceList();
-    renderSelectedDevice();
-  });
+  );
+
+  const devRef = ref(db, "family/devices");
+  unsubDevices = onValue(
+    devRef,
+    (snap) => {
+      devicesData = snap.val() || {};
+      const ids = Object.keys(devicesData);
+      if (!selectedDeviceId || !devicesData[selectedDeviceId]) {
+        selectedDeviceId = ids[0] || null;
+      }
+      renderDeviceList();
+      renderSelectedDevice();
+    },
+    (err) => {
+      if (err && String(err.message || "").toLowerCase().includes("permission")) {
+        $("noDeviceSelected").innerHTML = `
+          <h3>🔒 Email Not Whitelisted Yet</h3>
+          <p style="margin-top:8px;">
+            Signed in as <strong>${escapeHtml(currentUser?.email || "")}</strong>,
+            which is not listed in your Firebase Realtime Database Rules yet.<br />
+            Add this email in <strong>Firebase Console → Realtime Database → Rules</strong> and refresh.
+          </p>
+        `;
+        $("noDeviceSelected").classList.remove("hidden");
+        $("deviceDetail").classList.add("hidden");
+      }
+    }
+  );
 
   sessionTimerInterval = setInterval(() => {
     if (selectedDeviceId && devicesData[selectedDeviceId]) {
@@ -344,7 +382,7 @@ function renderSchedules(schedulesObj) {
   list.querySelectorAll("[data-toggle-sched]").forEach((input) => {
     input.addEventListener("change", async () => {
       const sid = input.dataset.toggleSched;
-      await update(ref(db, `users/${currentUser.uid}/devices/${selectedDeviceId}/schedules/${sid}`), {
+      await update(ref(db, `family/devices/${selectedDeviceId}/schedules/${sid}`), {
         enabled: input.checked
       });
       showToast(input.checked ? "Schedule enabled" : "Schedule paused");
@@ -354,7 +392,7 @@ function renderSchedules(schedulesObj) {
   list.querySelectorAll("[data-delete-sched]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const sid = btn.dataset.deleteSched;
-      await remove(ref(db, `users/${currentUser.uid}/devices/${selectedDeviceId}/schedules/${sid}`));
+      await remove(ref(db, `family/devices/${selectedDeviceId}/schedules/${sid}`));
       showToast("Schedule deleted");
     });
   });
@@ -461,7 +499,7 @@ function renderApps(installedObj, rulesObj, force = false) {
     input.addEventListener("change", async () => {
       const key = input.dataset.appBlock;
       const pkg = input.dataset.appPkg;
-      await update(ref(db, `users/${currentUser.uid}/devices/${selectedDeviceId}/appRules/${key}`), {
+      await update(ref(db, `family/devices/${selectedDeviceId}/appRules/${key}`), {
         packageName: pkg,
         blocked: input.checked
       });
@@ -471,7 +509,7 @@ function renderApps(installedObj, rulesObj, force = false) {
 
   const saveAppLimit = async (key, pkg, minsVal) => {
     const mins = Math.max(0, parseInt(minsVal || "0", 10));
-    await update(ref(db, `users/${currentUser.uid}/devices/${selectedDeviceId}/appRules/${key}`), {
+    await update(ref(db, `family/devices/${selectedDeviceId}/appRules/${key}`), {
       packageName: pkg,
       dailyLimitMinutes: mins
     });
@@ -508,11 +546,11 @@ function escapeHtml(str) {
 }
 
 function deviceCmdRef() {
-  return ref(db, `users/${currentUser.uid}/devices/${selectedDeviceId}/commands`);
+  return ref(db, `family/devices/${selectedDeviceId}/commands`);
 }
 
 function deviceInfoRef() {
-  return ref(db, `users/${currentUser.uid}/devices/${selectedDeviceId}/info`);
+  return ref(db, `family/devices/${selectedDeviceId}/info`);
 }
 
 // Event Wiring
@@ -532,6 +570,22 @@ function bindUIEvents() {
   $("changeConfigFromAuthBtn").addEventListener("click", () => {
     localStorage.removeItem(CONFIG_STORAGE_KEY);
     showScreen("setup");
+  });
+
+  $("googleSignInBtn").addEventListener("click", async () => {
+    $("authError").classList.add("hidden");
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    try {
+      await signInWithPopup(auth, provider);
+    } catch (err) {
+      if (err?.code === "auth/popup-blocked" || err?.code === "auth/operation-not-supported-in-this-environment") {
+        await signInWithRedirect(auth, provider);
+      } else {
+        $("authError").textContent = err.message;
+        $("authError").classList.remove("hidden");
+      }
+    }
   });
 
   $("authForm").addEventListener("submit", async (e) => {
@@ -692,7 +746,7 @@ function bindUIEvents() {
       showToast("Pick start time, end time, and at least 1 day");
       return;
     }
-    const newRef = push(ref(db, `users/${currentUser.uid}/devices/${selectedDeviceId}/schedules`));
+    const newRef = push(ref(db, `family/devices/${selectedDeviceId}/schedules`));
     await set(newRef, { name, startTime, endTime, days, enabled: true });
     $("schedName").value = "";
     showToast("Schedule added!");
@@ -756,7 +810,7 @@ function bindUIEvents() {
   $("removeDeviceBtn").addEventListener("click", async () => {
     if (!selectedDeviceId) return;
     if (!confirm("Remove this device from your dashboard?")) return;
-    await remove(ref(db, `users/${currentUser.uid}/devices/${selectedDeviceId}`));
+    await remove(ref(db, `family/devices/${selectedDeviceId}`));
     selectedDeviceId = null;
     showToast("Device removed");
   });
@@ -777,6 +831,12 @@ function bindUIEvents() {
     await navigator.clipboard.writeText($("pairingCodeBox").textContent);
     showToast("Pairing code copied!");
   });
+  $("copyFamilyLinkBtn").addEventListener("click", async () => {
+    const code = $("pairingCodeBox").textContent;
+    const baseUrl = window.location.origin + window.location.pathname;
+    await navigator.clipboard.writeText(`${baseUrl}#cfg=${code}`);
+    showToast("Spouse/Family dashboard link copied!");
+  });
   $("resetFirebaseConfigBtn").addEventListener("click", () => {
     localStorage.removeItem(CONFIG_STORAGE_KEY);
     window.location.reload();
@@ -794,7 +854,7 @@ function bindUIEvents() {
       showToast("PIN must be 4 to 8 digits");
       return;
     }
-    await set(ref(db, `users/${currentUser.uid}/settings/parentPin`), pin);
+    await set(ref(db, "family/settings/parentPin"), pin);
     $("pinModal").classList.add("hidden");
     showToast("Parent PIN updated on all phones!");
   });
