@@ -82,5 +82,10 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".service.WatchdogReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
     </application>
 </manifest>

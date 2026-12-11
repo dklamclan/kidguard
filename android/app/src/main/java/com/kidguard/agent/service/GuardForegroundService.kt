@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -54,6 +56,7 @@ class GuardForegroundService : Service() {
     private lateinit var usageTracker: UsageTracker
     private lateinit var overlayManager: LockOverlayManager
     private lateinit var syncManager: FirebaseSyncManager
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private var homePackages: Set<String> = emptySet()
@@ -131,9 +134,37 @@ class GuardForegroundService : Service() {
         createNotificationChannel()
         startForegroundCompat(buildNotification("Monitoring active"))
 
+        WatchdogReceiver.schedulePeriodic(this)
+        registerNetworkWatcher()
         syncManager.start()
         refreshUsageAndApps(uploadApps = true)
         handler.post(tickerRunnable)
+    }
+
+    private fun registerNetworkWatcher() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    handler.post { syncManager.ensureConnected() }
+                }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (_: Exception) {}
+    }
+
+    fun ensureSyncAlive() {
+        handler.post {
+            syncManager.ensureConnected()
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (store.isPaired()) {
+            WatchdogReceiver.scheduleQuickRestart(this, 2_000L)
+        }
     }
 
     private fun refreshSystemPackages() {
@@ -153,10 +184,20 @@ class GuardForegroundService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         handler.removeCallbacks(tickerRunnable)
+        networkCallback?.let { cb ->
+            try {
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.unregisterNetworkCallback(cb)
+            } catch (_: Exception) {}
+        }
+        networkCallback = null
         overlayManager.dismissDeviceLock()
         syncManager.stop()
         if (instance === this) {
             instance = null
+        }
+        if (store.isPaired()) {
+            WatchdogReceiver.scheduleQuickRestart(this, 3_000L)
         }
     }
 
@@ -343,7 +384,11 @@ class GuardForegroundService : Service() {
         evaluateAndEnforce(policy)
 
         if (tickCount % 12L == 1L) {
-            sendHeartbeat()
+            if (!syncManager.isConnected) {
+                syncManager.ensureConnected()
+            } else {
+                sendHeartbeat()
+            }
         }
     }
 

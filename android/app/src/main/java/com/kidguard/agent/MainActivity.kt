@@ -221,8 +221,8 @@ class MainActivity : AppCompatActivity() {
                 val expectedPin = GuardForegroundService.instance?.getCurrentPolicy()?.parentPin
                     ?: store.loadPolicySnapshot().parentPin
                 if (pin == expectedPin) {
-                    GuardForegroundService.stop(this)
                     store.clearPairing()
+                    GuardForegroundService.stop(this)
                     Toast.makeText(this, "Device unpaired", Toast.LENGTH_SHORT).show()
                     refreshUI()
                 } else {

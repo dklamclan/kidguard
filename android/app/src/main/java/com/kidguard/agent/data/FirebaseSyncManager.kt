@@ -36,8 +36,11 @@ class FirebaseSyncManager(
 
     private var deviceRef: DatabaseReference? = null
     private var pinRef: DatabaseReference? = null
+    private var connectedRef: DatabaseReference? = null
     private var deviceListener: ValueEventListener? = null
     private var pinListener: ValueEventListener? = null
+    private var connectedListener: ValueEventListener? = null
+    private var lastConnectAttemptAt: Long = 0L
 
     @Volatile
     var currentPolicy: PolicySnapshot = store.loadPolicySnapshot()
@@ -114,21 +117,43 @@ class FirebaseSyncManager(
 
         val dRef = db.getReference("users/$userId/devices/$devId")
         val pRef = db.getReference("users/$userId/settings/parentPin")
+        val cRef = db.getReference(".info/connected")
         deviceRef = dRef
         pinRef = pRef
+        connectedRef = cRef
 
-        // Register presence & initial device metadata
+        try {
+            dRef.keepSynced(true)
+            pRef.keepSynced(true)
+        } catch (_: Exception) {}
+
         val infoRef = dRef.child("info")
-        infoRef.child("online").onDisconnect().setValue(false)
-        infoRef.updateChildren(
-            mapOf(
-                "name" to store.deviceName,
-                "mode" to store.deviceMode,
-                "model" to "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
-                "online" to true,
-                "lastSeen" to System.currentTimeMillis()
-            )
-        )
+        connectedListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val connected = snapshot.getValue(Boolean::class.java) ?: false
+                isConnected = connected
+                if (connected) {
+                    infoRef.child("online").onDisconnect().setValue(false)
+                    infoRef.updateChildren(
+                        mapOf(
+                            "name" to store.deviceName,
+                            "mode" to store.deviceMode,
+                            "model" to "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+                            "online" to true,
+                            "lastSeen" to System.currentTimeMillis()
+                        )
+                    )
+                    onConnectionChanged(true, "Connected")
+                } else {
+                    onConnectionChanged(false, "Reconnecting...")
+                }
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                isConnected = false
+            }
+        }
+        cRef.addValueEventListener(connectedListener!!)
 
         pinListener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
@@ -221,6 +246,26 @@ class FirebaseSyncManager(
         dRef.addValueEventListener(deviceListener!!)
     }
 
+    fun ensureConnected() {
+        if (!store.isPaired()) return
+        val now = System.currentTimeMillis()
+        if (now - lastConnectAttemptAt < 10_000L) return
+        lastConnectAttemptAt = now
+
+        val db = database
+        val user = auth?.currentUser
+        if (db == null || user == null || deviceListener == null) {
+            start()
+        } else {
+            try {
+                db.goOnline()
+                user.getIdToken(false)
+            } catch (_: Exception) {
+                start()
+            }
+        }
+    }
+
     fun updateHeartbeat(
         batteryPct: Int,
         currentPkg: String,
@@ -232,6 +277,9 @@ class FirebaseSyncManager(
         val ref = deviceRef?.child("info") ?: return
         ref.updateChildren(
             mapOf(
+                "name" to store.deviceName,
+                "mode" to store.deviceMode,
+                "model" to "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
                 "online" to true,
                 "lastSeen" to System.currentTimeMillis(),
                 "battery" to batteryPct,
@@ -326,8 +374,10 @@ class FirebaseSyncManager(
     fun detachListeners() {
         deviceListener?.let { deviceRef?.removeEventListener(it) }
         pinListener?.let { pinRef?.removeEventListener(it) }
+        connectedListener?.let { connectedRef?.removeEventListener(it) }
         deviceListener = null
         pinListener = null
+        connectedListener = null
     }
 
     fun stop() {
