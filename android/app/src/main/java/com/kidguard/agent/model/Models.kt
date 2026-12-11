@@ -13,6 +13,7 @@ data class DeviceCommands(
     val kidSessionActive: Boolean = false,
     val kidSessionEndsAt: Long = 0L,
     val kidSessionExpiredLock: Boolean = false,
+    val sessionStartedAt: Long = 0L,
     val overrideUntil: Long = 0L,
     val alertMessage: String = "",
     val alertAt: Long = 0L,

@@ -586,10 +586,13 @@ function bindUIEvents() {
     btn.addEventListener("click", async () => {
       if (!selectedDeviceId) return;
       const mins = parseInt(btn.dataset.sessionMin, 10);
+      const now = Date.now();
       await update(deviceCmdRef(), {
         kidSessionActive: true,
-        kidSessionEndsAt: mins > 0 ? Date.now() + mins * 60 * 1000 : 0,
+        kidSessionEndsAt: mins > 0 ? now + mins * 60 * 1000 : 0,
         kidSessionExpiredLock: false,
+        sessionStartedAt: now,
+        overrideUntil: 0,
         manualLocked: false
       });
       showToast(mins > 0 ? `Kid Session started (${mins} min)` : "Kid Session started (until locked)");
@@ -646,7 +649,10 @@ function bindUIEvents() {
   $("saveDailyTotalBtn").addEventListener("click", async () => {
     if (!selectedDeviceId) return;
     const mins = Math.max(0, parseInt($("dailyTotalLimitInput").value || "0", 10));
-    await update(deviceCmdRef(), { dailyTotalLimitMinutes: mins });
+    await update(deviceCmdRef(), {
+      dailyTotalLimitMinutes: mins,
+      overrideUntil: 0
+    });
     showToast(mins > 0 ? `Daily total limit set to ${mins} min` : "Daily total limit removed");
   });
 

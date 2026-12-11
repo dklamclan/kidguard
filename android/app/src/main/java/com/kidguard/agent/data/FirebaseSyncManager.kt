@@ -193,6 +193,7 @@ class FirebaseSyncManager(
                     kidSessionActive = cmdSnap.child("kidSessionActive").getValue(Boolean::class.java) ?: false,
                     kidSessionEndsAt = cmdSnap.child("kidSessionEndsAt").getValue(Long::class.java) ?: 0L,
                     kidSessionExpiredLock = cmdSnap.child("kidSessionExpiredLock").getValue(Boolean::class.java) ?: false,
+                    sessionStartedAt = cmdSnap.child("sessionStartedAt").getValue(Long::class.java) ?: 0L,
                     overrideUntil = cmdSnap.child("overrideUntil").getValue(Long::class.java) ?: 0L,
                     alertMessage = cmdSnap.child("alertMessage").getValue(String::class.java) ?: "",
                     alertAt = cmdSnap.child("alertAt").getValue(Long::class.java) ?: 0L,
@@ -307,11 +308,16 @@ class FirebaseSyncManager(
     }
 
     fun startLocalKidSession(durationMinutes: Int) {
-        val endsAt = if (durationMinutes > 0) System.currentTimeMillis() + durationMinutes * 60_000L else 0L
+        val now = System.currentTimeMillis()
+        val endsAt = if (durationMinutes > 0) now + durationMinutes * 60_000L else 0L
+        store.localOverrideUntil = 0L
+        store.lastHandledSessionStartAt = now
         val updatedCmd = currentPolicy.commands.copy(
             kidSessionActive = true,
             kidSessionEndsAt = endsAt,
             kidSessionExpiredLock = false,
+            sessionStartedAt = now,
+            overrideUntil = 0L,
             manualLocked = false
         )
         currentPolicy = currentPolicy.copy(commands = updatedCmd)
@@ -323,6 +329,8 @@ class FirebaseSyncManager(
                 "kidSessionActive" to true,
                 "kidSessionEndsAt" to endsAt,
                 "kidSessionExpiredLock" to false,
+                "sessionStartedAt" to now,
+                "overrideUntil" to 0L,
                 "manualLocked" to false
             )
         )

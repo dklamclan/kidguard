@@ -53,6 +53,10 @@ class PrefsStore(context: Context) {
         get() = prefs.getLong("local_override_until", 0L)
         set(value) = prefs.edit().putLong("local_override_until", value).apply()
 
+    var lastHandledSessionStartAt: Long
+        get() = prefs.getLong("last_session_start_at", 0L)
+        set(value) = prefs.edit().putLong("last_session_start_at", value).apply()
+
     fun saveFirebaseConfig(config: FirebaseConfig) {
         val obj = JSONObject().apply {
             put("apiKey", config.apiKey)
@@ -101,6 +105,7 @@ class PrefsStore(context: Context) {
                 put("kidSessionActive", snapshot.commands.kidSessionActive)
                 put("kidSessionEndsAt", snapshot.commands.kidSessionEndsAt)
                 put("kidSessionExpiredLock", snapshot.commands.kidSessionExpiredLock)
+                put("sessionStartedAt", snapshot.commands.sessionStartedAt)
                 put("overrideUntil", snapshot.commands.overrideUntil)
                 put("alertMessage", snapshot.commands.alertMessage)
                 put("alertAt", snapshot.commands.alertAt)
@@ -149,6 +154,7 @@ class PrefsStore(context: Context) {
                 kidSessionActive = c.optBoolean("kidSessionActive", false),
                 kidSessionEndsAt = c.optLong("kidSessionEndsAt", 0L),
                 kidSessionExpiredLock = c.optBoolean("kidSessionExpiredLock", false),
+                sessionStartedAt = c.optLong("sessionStartedAt", 0L),
                 overrideUntil = c.optLong("overrideUntil", 0L),
                 alertMessage = c.optString("alertMessage", ""),
                 alertAt = c.optLong("alertAt", 0L),

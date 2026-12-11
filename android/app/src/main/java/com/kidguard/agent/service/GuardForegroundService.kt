@@ -363,6 +363,14 @@ class GuardForegroundService : Service() {
     private fun handlePolicyUpdate(policy: PolicySnapshot) {
         val cmd = policy.commands
 
+        // Clear any stale local PIN override when a fresh Kid Session starts or remote clears override
+        if (cmd.sessionStartedAt > store.lastHandledSessionStartAt) {
+            store.lastHandledSessionStartAt = cmd.sessionStartedAt
+            store.localOverrideUntil = 0L
+        } else if (cmd.overrideUntil == 0L && (cmd.kidSessionActive || cmd.manualLocked)) {
+            store.localOverrideUntil = 0L
+        }
+
         if (cmd.alertAt > store.lastHandledAlertAt && cmd.alertMessage.isNotBlank()) {
             store.lastHandledAlertAt = cmd.alertAt
             overlayManager.showParentMessage(cmd.alertMessage)
@@ -375,8 +383,9 @@ class GuardForegroundService : Service() {
         tickCount++
         val policy = syncManager.currentPolicy
 
-        if (tickCount % 12L == 0L) {
-            val uploadApps = (tickCount % 120L == 0L)
+        // Refresh usage every ~15s so per-app & daily limits trigger quickly
+        if (tickCount % 6L == 0L) {
+            val uploadApps = (tickCount % 60L == 0L)
             refreshUsageAndApps(uploadApps = uploadApps)
             if (uploadApps) refreshSystemPackages()
         }

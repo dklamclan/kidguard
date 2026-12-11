@@ -145,20 +145,22 @@ object PolicyEvaluator {
             return AppBlockDecision(false)
         }
 
-        val effectiveOverrideUntil = maxOf(policy.commands.overrideUntil, localOverrideUntil)
-        if (nowMillis < effectiveOverrideUntil) {
-            return AppBlockDecision(false)
-        }
-
-        // Optional Settings protection
+        // Optional Settings protection (never bypassed by grace window)
         if (policy.commands.protectSettings && packageName in SETTINGS_PACKAGES) {
             return AppBlockDecision(true, "Android Settings is protected by Parent")
         }
 
         val rule = policy.appRules[packageName] ?: return AppBlockDecision(false)
+        // Explicitly blocked apps stay blocked even during +15m screen-time grace periods
         if (rule.blocked) {
             return AppBlockDecision(true, "Blocked by Parent")
         }
+
+        val effectiveOverrideUntil = maxOf(policy.commands.overrideUntil, localOverrideUntil)
+        if (nowMillis < effectiveOverrideUntil) {
+            return AppBlockDecision(false)
+        }
+
         if (rule.dailyLimitMinutes > 0 && appTodayMinutes >= rule.dailyLimitMinutes) {
             return AppBlockDecision(true, "Daily limit reached (${rule.dailyLimitMinutes} min)")
         }
