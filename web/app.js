@@ -246,7 +246,17 @@ function renderSelectedDevice() {
 
   $("detailOnlineDot").className = `dot ${online ? "dot-online" : "dot-offline"}`;
   $("detailName").textContent = info.name || selectedDeviceId;
-  $("detailModel").textContent = `${info.model || "Android Device"}${info.lockReason ? ` • ${info.lockReason}` : ""}`;
+  const diagParts = [info.model || "Android Device"];
+  if (info.appVersion) diagParts.push(`APK v${info.appVersion}`);
+  if (info.permAccessibility === false) diagParts.push("⚠️ Accessibility OFF");
+  if (info.permUsage === false) diagParts.push("⚠️ Usage Access OFF");
+  if (info.permOverlay === false) diagParts.push("⚠️ Overlay OFF");
+  if (Number(cmd.overrideUntil || 0) > Date.now()) {
+    const gMin = Math.ceil((Number(cmd.overrideUntil) - Date.now()) / 60000);
+    diagParts.push(`⏱ Grace ${gMin}m`);
+  }
+  if (info.lockReason) diagParts.push(info.lockReason);
+  $("detailModel").textContent = diagParts.join(" • ");
   $("detailModeBadge").textContent = mode === "parent" ? "👤 My Phone (Borrow Mode)" : "🧒 Kid Phone";
 
   const lockBadge = $("detailLockBadge");
@@ -549,12 +559,25 @@ function bindUIEvents() {
 
   $("unlockNowBtn").addEventListener("click", async () => {
     if (!selectedDeviceId) return;
-    await update(deviceCmdRef(), {
-      manualLocked: false,
-      kidSessionExpiredLock: false,
-      overrideUntil: Date.now() + 15 * 60 * 1000
-    });
-    showToast("Unlocked (with 15m schedule grace window)");
+    const dev = devicesData[selectedDeviceId] || {};
+    const isParent = (dev.info?.mode || "kid") === "parent";
+    if (isParent) {
+      await update(deviceCmdRef(), {
+        manualLocked: false,
+        kidSessionActive: false,
+        kidSessionEndsAt: 0,
+        kidSessionExpiredLock: false,
+        overrideUntil: 0
+      });
+      showToast("Unlocked & returned to Parent Mode");
+    } else {
+      await update(deviceCmdRef(), {
+        manualLocked: false,
+        kidSessionExpiredLock: false,
+        overrideUntil: Date.now() + 15 * 60 * 1000
+      });
+      showToast("Unlocked (15m schedule/limit grace window)");
+    }
   });
 
   $("extend15Btn").addEventListener("click", async () => {

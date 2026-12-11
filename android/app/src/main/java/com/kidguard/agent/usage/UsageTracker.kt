@@ -119,16 +119,39 @@ class UsageTracker(private val context: Context) {
 
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            val pkg = event.packageName ?: continue
+            val pkg = event.packageName
             when (event.eventType) {
                 1 -> { // ACTIVITY_RESUMED / MOVE_TO_FOREGROUND
-                    activeStart[pkg] = event.timeStamp
+                    if (!pkg.isNullOrBlank()) {
+                        // Close any previously active other package in case PAUSED event was dropped
+                        val iterator = activeStart.entries.iterator()
+                        while (iterator.hasNext()) {
+                            val entry = iterator.next()
+                            if (entry.key != pkg && event.timeStamp >= entry.value) {
+                                totalsMs[entry.key] = (totalsMs[entry.key] ?: 0L) + (event.timeStamp - entry.value)
+                                iterator.remove()
+                            }
+                        }
+                        if (!activeStart.containsKey(pkg)) {
+                            activeStart[pkg] = event.timeStamp
+                        }
+                    }
                 }
                 2, 23 -> { // ACTIVITY_PAUSED / MOVE_TO_BACKGROUND / ACTIVITY_STOPPED
-                    val started = activeStart.remove(pkg)
-                    if (started != null && event.timeStamp >= started) {
-                        totalsMs[pkg] = (totalsMs[pkg] ?: 0L) + (event.timeStamp - started)
+                    if (!pkg.isNullOrBlank()) {
+                        val started = activeStart.remove(pkg)
+                        if (started != null && event.timeStamp >= started) {
+                            totalsMs[pkg] = (totalsMs[pkg] ?: 0L) + (event.timeStamp - started)
+                        }
                     }
+                }
+                16 -> { // SCREEN_NON_INTERACTIVE (screen turned off)
+                    for ((openPkg, started) in activeStart) {
+                        if (event.timeStamp >= started) {
+                            totalsMs[openPkg] = (totalsMs[openPkg] ?: 0L) + (event.timeStamp - started)
+                        }
+                    }
+                    activeStart.clear()
                 }
             }
         }

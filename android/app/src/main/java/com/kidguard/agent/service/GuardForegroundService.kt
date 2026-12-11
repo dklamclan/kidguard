@@ -68,6 +68,7 @@ class GuardForegroundService : Service() {
     private var currentForegroundPkg: String = ""
     private var lastLockState: Boolean = false
     private var lastLockReason: String = ""
+    private var lastKidSessionActive: Boolean = false
     private var allowedAppGraceUntil: Long = 0L
     private var inAllowedLockedApp: Boolean = false
     private var tickCount: Long = 0L
@@ -363,10 +364,19 @@ class GuardForegroundService : Service() {
     private fun handlePolicyUpdate(policy: PolicySnapshot) {
         val cmd = policy.commands
 
-        // Clear any stale local PIN override when a fresh Kid Session starts or remote clears override
-        if (cmd.sessionStartedAt > store.lastHandledSessionStartAt) {
-            store.lastHandledSessionStartAt = cmd.sessionStartedAt
+        // Detect fresh Kid Session start (even if started from an older dashboard version)
+        val sessionJustStarted = (!lastKidSessionActive && cmd.kidSessionActive) ||
+            (cmd.sessionStartedAt > store.lastHandledSessionStartAt)
+        lastKidSessionActive = cmd.kidSessionActive
+
+        if (sessionJustStarted) {
+            if (cmd.sessionStartedAt > store.lastHandledSessionStartAt) {
+                store.lastHandledSessionStartAt = cmd.sessionStartedAt
+            }
             store.localOverrideUntil = 0L
+            if (cmd.overrideUntil > 0L) {
+                syncManager.clearRemoteOverride()
+            }
         } else if (cmd.overrideUntil == 0L && (cmd.kidSessionActive || cmd.manualLocked)) {
             store.localOverrideUntil = 0L
         }
@@ -498,13 +508,22 @@ class GuardForegroundService : Service() {
         } else {
             "Home"
         }
+        val appVer = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.3.0"
+        } catch (_: Exception) {
+            "1.3.0"
+        }
         syncManager.updateHeartbeat(
             batteryPct = getBatteryPercentage(),
             currentPkg = currentForegroundPkg,
             currentLabel = label,
             todayTotalMinutes = cachedUsage.totalMinutes,
             lockState = if (lastLockState) "locked" else "unlocked",
-            lockReason = lastLockReason
+            lockReason = lastLockReason,
+            appVersion = appVer,
+            permAccessibility = AppBlockerAccessibilityService.isEnabled(this),
+            permUsage = usageTracker.hasUsagePermission(),
+            permOverlay = overlayManager.canDrawOverlays()
         )
     }
 

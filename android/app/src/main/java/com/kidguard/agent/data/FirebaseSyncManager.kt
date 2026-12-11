@@ -273,7 +273,11 @@ class FirebaseSyncManager(
         currentLabel: String,
         todayTotalMinutes: Int,
         lockState: String,
-        lockReason: String
+        lockReason: String,
+        appVersion: String,
+        permAccessibility: Boolean,
+        permUsage: Boolean,
+        permOverlay: Boolean
     ) {
         val ref = deviceRef?.child("info") ?: return
         ref.updateChildren(
@@ -281,6 +285,10 @@ class FirebaseSyncManager(
                 "name" to store.deviceName,
                 "mode" to store.deviceMode,
                 "model" to "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+                "appVersion" to appVersion,
+                "permAccessibility" to permAccessibility,
+                "permUsage" to permUsage,
+                "permOverlay" to permOverlay,
                 "online" to true,
                 "lastSeen" to System.currentTimeMillis(),
                 "battery" to batteryPct,
@@ -291,6 +299,10 @@ class FirebaseSyncManager(
                 "lockReason" to lockReason
             )
         )
+    }
+
+    fun clearRemoteOverride() {
+        deviceRef?.child("commands")?.updateChildren(mapOf("overrideUntil" to 0L))
     }
 
     fun uploadInstalledApps(apps: List<InstalledAppInfo>) {
@@ -349,27 +361,29 @@ class FirebaseSyncManager(
         val now = System.currentTimeMillis()
         val isParentDevice = currentPolicy.mode == "parent"
         val updatedCmd = if (isParentDevice) {
+            // Ending Kid Session on Parent Phone already disables all rules; no grace window needed
+            store.localOverrideUntil = 0L
             currentPolicy.commands.copy(
                 manualLocked = false,
                 kidSessionActive = false,
                 kidSessionEndsAt = 0L,
                 kidSessionExpiredLock = false,
-                overrideUntil = now + 15 * 60_000L
+                overrideUntil = 0L
             )
         } else {
+            store.localOverrideUntil = now + 15 * 60_000L
             currentPolicy.commands.copy(
                 manualLocked = false,
                 overrideUntil = now + 15 * 60_000L
             )
         }
-        store.localOverrideUntil = now + 15 * 60_000L
         currentPolicy = currentPolicy.copy(commands = updatedCmd)
         store.savePolicySnapshot(currentPolicy)
         onPolicyChanged(currentPolicy)
 
         val updates = mutableMapOf<String, Any>(
             "manualLocked" to false,
-            "overrideUntil" to (now + 15 * 60_000L)
+            "overrideUntil" to if (isParentDevice) 0L else (now + 15 * 60_000L)
         )
         if (isParentDevice) {
             updates["kidSessionActive"] = false
