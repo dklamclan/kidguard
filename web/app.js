@@ -360,8 +360,12 @@ function renderSchedules(schedulesObj) {
   });
 }
 
-function renderApps(installedObj, rulesObj) {
+function renderApps(installedObj, rulesObj, force = false) {
   const list = $("appsList");
+  // Avoid wiping an app limit input while the user is actively typing in it during a live heartbeat
+  if (!force && document.activeElement && list.contains(document.activeElement) && document.activeElement.tagName === "INPUT") {
+    return;
+  }
   const search = ($("appSearchInput").value || "").trim().toLowerCase();
   const filter = $("appFilterSelect").value;
 
@@ -415,7 +419,11 @@ function renderApps(installedObj, rulesObj) {
   list.innerHTML = apps.map((app) => `
     <div class="list-item">
       <div class="app-info">
-        <div class="app-title">${escapeHtml(app.label)} ${app.blocked ? '<span class="badge badge-locked" style="margin-left:6px;">Blocked</span>' : ""}</div>
+        <div class="app-title">
+          ${escapeHtml(app.label)}
+          ${app.blocked ? '<span class="badge badge-locked" style="margin-left:6px;">Blocked</span>' : ""}
+          ${app.dailyLimitMinutes > 0 ? `<span class="badge badge-session" style="margin-left:6px;">Limit: ${app.dailyLimitMinutes}m</span>` : ""}
+        </div>
         <div class="app-sub">${escapeHtml(app.packageName)} • Used today: <strong>${formatMinutes(app.todayMinutes)}</strong></div>
       </div>
       <div class="app-controls">
@@ -430,6 +438,12 @@ function renderApps(installedObj, rulesObj) {
           data-app-pkg="${escapeHtml(app.packageName)}"
         />
         <span class="app-sub">min</span>
+        <button
+          type="button"
+          class="btn btn-sm btn-primary"
+          data-save-app-limit="${app.key}"
+          data-app-pkg="${escapeHtml(app.packageName)}"
+        >Save</button>
         <label class="switch danger" title="Block app completely">
           <input
             type="checkbox"
@@ -455,16 +469,32 @@ function renderApps(installedObj, rulesObj) {
     });
   });
 
+  const saveAppLimit = async (key, pkg, minsVal) => {
+    const mins = Math.max(0, parseInt(minsVal || "0", 10));
+    await update(ref(db, `users/${currentUser.uid}/devices/${selectedDeviceId}/appRules/${key}`), {
+      packageName: pkg,
+      dailyLimitMinutes: mins
+    });
+    await update(deviceCmdRef(), { overrideUntil: 0 });
+    showToast(mins > 0 ? `Daily limit saved: ${mins} min` : "App limit removed");
+  };
+
+  list.querySelectorAll("[data-save-app-limit]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const key = btn.dataset.saveAppLimit;
+      const pkg = btn.dataset.appPkg;
+      const input = list.querySelector(`[data-app-limit="${key}"]`);
+      await saveAppLimit(key, pkg, input ? input.value : "0");
+    });
+  });
+
   list.querySelectorAll("[data-app-limit]").forEach((input) => {
-    input.addEventListener("change", async () => {
-      const key = input.dataset.appLimit;
-      const pkg = input.dataset.appPkg;
-      const mins = Math.max(0, parseInt(input.value || "0", 10));
-      await update(ref(db, `users/${currentUser.uid}/devices/${selectedDeviceId}/appRules/${key}`), {
-        packageName: pkg,
-        dailyLimitMinutes: mins
-      });
-      showToast(mins > 0 ? `Daily limit set to ${mins} min` : "App limit removed");
+    input.addEventListener("keydown", async (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        input.blur();
+        await saveAppLimit(input.dataset.appLimit, input.dataset.appPkg, input.value);
+      }
     });
   });
 }
@@ -700,13 +730,13 @@ function bindUIEvents() {
   $("appSearchInput").addEventListener("input", () => {
     if (!selectedDeviceId) return;
     const dev = devicesData[selectedDeviceId] || {};
-    renderApps(dev.installedApps || {}, dev.appRules || {});
+    renderApps(dev.installedApps || {}, dev.appRules || {}, true);
   });
 
   $("appFilterSelect").addEventListener("change", () => {
     if (!selectedDeviceId) return;
     const dev = devicesData[selectedDeviceId] || {};
-    renderApps(dev.installedApps || {}, dev.appRules || {});
+    renderApps(dev.installedApps || {}, dev.appRules || {}, true);
   });
 
   // Device settings

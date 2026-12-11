@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.telecom.TelecomManager
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -30,6 +31,8 @@ import com.kidguard.agent.policy.PolicyEvaluator
 import com.kidguard.agent.ui.LockOverlayManager
 import com.kidguard.agent.usage.UsageSummary
 import com.kidguard.agent.usage.UsageTracker
+import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
 
 class GuardForegroundService : Service() {
 
@@ -65,6 +68,11 @@ class GuardForegroundService : Service() {
     private var whatsAppPackage: String? = null
 
     private var cachedUsage: UsageSummary = UsageSummary(emptyMap(), 0)
+    private var trackedDate: LocalDate = LocalDate.now()
+    private val highWaterPerAppMs = ConcurrentHashMap<String, Long>()
+    @Volatile
+    private var highWaterTotalMs: Long = 0L
+    private var lastTickAt: Long = System.currentTimeMillis()
     private var currentForegroundPkg: String = ""
     private var lastLockState: Boolean = false
     private var lastLockReason: String = ""
@@ -308,19 +316,59 @@ class GuardForegroundService : Service() {
         )
     }
 
+    private fun getEffectiveTotalMinutes(): Int {
+        return maxOf(cachedUsage.totalMinutes, (highWaterTotalMs / 60_000L).toInt())
+    }
+
+    private fun getEffectiveAppMinutes(pkg: String): Int {
+        val hw = ((highWaterPerAppMs[pkg] ?: 0L) / 60_000L).toInt()
+        return maxOf(cachedUsage.perAppMinutes[pkg] ?: 0, hw)
+    }
+
+    private fun advanceLiveStopwatch(now: Long) {
+        val today = LocalDate.now()
+        if (today != trackedDate) {
+            trackedDate = today
+            highWaterPerAppMs.clear()
+            highWaterTotalMs = 0L
+            lastTickAt = now
+            return
+        }
+
+        val dt = (now - lastTickAt).coerceIn(0L, 5_000L)
+        lastTickAt = now
+        if (dt <= 0L) return
+
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val screenOn = pm?.isInteractive ?: true
+        if (!screenOn || lastLockState) return
+
+        val pkg = currentForegroundPkg
+        if (pkg.isBlank() || pkg == packageName || pkg == "com.android.systemui" || pkg in homePackages) {
+            return
+        }
+
+        val baseAppMs = maxOf(highWaterPerAppMs[pkg] ?: 0L, (cachedUsage.perAppMinutes[pkg] ?: 0) * 60_000L)
+        highWaterPerAppMs[pkg] = baseAppMs + dt
+
+        val baseTotalMs = maxOf(highWaterTotalMs, cachedUsage.totalMinutes * 60_000L)
+        highWaterTotalMs = baseTotalMs + dt
+    }
+
     fun onForegroundAppChanged(pkg: String): Boolean {
         // Ignore keyboards & SystemUI overlays so typing in WhatsApp or adjusting volume doesn't re-lock
         if (pkg in imePackages || pkg == "com.android.systemui") {
             return false
         }
 
+        val now = System.currentTimeMillis()
+        advanceLiveStopwatch(now)
         currentForegroundPkg = pkg
         val policy = syncManager.currentPolicy
-        val now = System.currentTimeMillis()
 
         val lockDecision = PolicyEvaluator.evaluateDeviceLock(
             policy = policy,
-            todayTotalMinutes = cachedUsage.totalMinutes,
+            todayTotalMinutes = getEffectiveTotalMinutes(),
             localOverrideUntil = store.localOverrideUntil,
             nowMillis = now
         )
@@ -344,7 +392,7 @@ class GuardForegroundService : Service() {
             return pkg != packageName && pkg !in homePackages
         }
 
-        val appMinutes = cachedUsage.perAppMinutes[pkg] ?: 0
+        val appMinutes = getEffectiveAppMinutes(pkg)
         val appDecision = PolicyEvaluator.evaluateAppBlock(
             policy = policy,
             packageName = pkg,
@@ -391,6 +439,7 @@ class GuardForegroundService : Service() {
 
     private fun runTick() {
         tickCount++
+        advanceLiveStopwatch(System.currentTimeMillis())
         val policy = syncManager.currentPolicy
 
         // Refresh usage every ~15s so per-app & daily limits trigger quickly
@@ -402,7 +451,7 @@ class GuardForegroundService : Service() {
 
         evaluateAndEnforce(policy)
 
-        if (tickCount % 12L == 1L) {
+        if (tickCount % 6L == 1L) {
             if (!syncManager.isConnected) {
                 syncManager.ensureConnected()
             } else {
@@ -415,7 +464,7 @@ class GuardForegroundService : Service() {
         val now = System.currentTimeMillis()
         val decision = PolicyEvaluator.evaluateDeviceLock(
             policy = policy,
-            todayTotalMinutes = cachedUsage.totalMinutes,
+            todayTotalMinutes = getEffectiveTotalMinutes(),
             localOverrideUntil = store.localOverrideUntil,
             nowMillis = now
         )
@@ -462,7 +511,7 @@ class GuardForegroundService : Service() {
                 sendHeartbeat()
             }
             if (currentForegroundPkg.isNotBlank()) {
-                val appMins = cachedUsage.perAppMinutes[currentForegroundPkg] ?: 0
+                val appMins = getEffectiveAppMinutes(currentForegroundPkg)
                 val appDecision = PolicyEvaluator.evaluateAppBlock(
                     policy = policy,
                     packageName = currentForegroundPkg,
@@ -494,8 +543,21 @@ class GuardForegroundService : Service() {
             try {
                 val summary = usageTracker.getTodayUsageSummary()
                 cachedUsage = summary
+                // Merge UsageStats with real-time high-water stopwatch (never goes backwards or double-counts)
+                highWaterTotalMs = maxOf(highWaterTotalMs, summary.totalMinutes * 60_000L)
+                for ((pkg, mins) in summary.perAppMinutes) {
+                    val existing = highWaterPerAppMs[pkg] ?: 0L
+                    if (mins * 60_000L > existing) {
+                        highWaterPerAppMs[pkg] = mins * 60_000L
+                    }
+                }
                 if (uploadApps) {
-                    val apps = usageTracker.getLaunchableInstalledApps(summary.perAppMinutes)
+                    val mergedMap = summary.perAppMinutes.toMutableMap()
+                    for ((pkg, ms) in highWaterPerAppMs) {
+                        val mins = (ms / 60_000L).toInt()
+                        if (mins > (mergedMap[pkg] ?: 0)) mergedMap[pkg] = mins
+                    }
+                    val apps = usageTracker.getLaunchableInstalledApps(mergedMap)
                     syncManager.uploadInstalledApps(apps)
                 }
             } catch (_: Exception) {}
@@ -509,15 +571,15 @@ class GuardForegroundService : Service() {
             "Home"
         }
         val appVer = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.3.0"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.3.1"
         } catch (_: Exception) {
-            "1.3.0"
+            "1.3.1"
         }
         syncManager.updateHeartbeat(
             batteryPct = getBatteryPercentage(),
             currentPkg = currentForegroundPkg,
             currentLabel = label,
-            todayTotalMinutes = cachedUsage.totalMinutes,
+            todayTotalMinutes = getEffectiveTotalMinutes(),
             lockState = if (lastLockState) "locked" else "unlocked",
             lockReason = lastLockReason,
             appVersion = appVer,
@@ -525,6 +587,16 @@ class GuardForegroundService : Service() {
             permUsage = usageTracker.hasUsagePermission(),
             permOverlay = overlayManager.canDrawOverlays()
         )
+        if (currentForegroundPkg.isNotBlank() &&
+            currentForegroundPkg != packageName &&
+            currentForegroundPkg !in homePackages
+        ) {
+            syncManager.updateSingleAppUsage(
+                packageName = currentForegroundPkg,
+                label = label,
+                todayMinutes = getEffectiveAppMinutes(currentForegroundPkg)
+            )
+        }
     }
 
     private fun getBatteryPercentage(): Int {

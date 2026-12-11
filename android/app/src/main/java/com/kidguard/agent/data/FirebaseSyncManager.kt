@@ -319,6 +319,18 @@ class FirebaseSyncManager(
         ref.setValue(map)
     }
 
+    fun updateSingleAppUsage(packageName: String, label: String, todayMinutes: Int) {
+        if (packageName.isBlank()) return
+        val key = PolicySnapshot.sanitizeKey(packageName)
+        deviceRef?.child("installedApps")?.child(key)?.updateChildren(
+            mapOf(
+                "packageName" to packageName,
+                "label" to label,
+                "todayMinutes" to todayMinutes
+            )
+        )
+    }
+
     fun startLocalKidSession(durationMinutes: Int) {
         val now = System.currentTimeMillis()
         val endsAt = if (durationMinutes > 0) now + durationMinutes * 60_000L else 0L
